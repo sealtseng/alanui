@@ -25,6 +25,10 @@ Icon?
 .idea/
 .claude/settings.local.json
 
+# Claude Code governance runtime artifacts(hook-fire logs / self-audit baselines —
+# session/machine-specific,同 .claude/memory/ 一樣 by design 不 distribute)
+.claude/logs/
+
 # Temp
 tmp/
 .cache/
