@@ -1,18 +1,15 @@
-// 成員管理 — 員工/用戶 admin 後台「資料表格列表頁」
+// 復職申請簽核 — 差勤/HR 簽核流程「資料表格列表頁」
 //
 // 消費 DS canonical composition：殼對齊 sidebar.stories.tsx#IconCollapse，
-// 表格 toolbar / DataTable / BulkActionBar 對齊 data-table.stories.tsx#WithBulkActions。
+// 表格 toolbar / DataTable / BulkActionBar / rowActions 對齊 data-table.stories.tsx。
 //
 // SSOT 鐵律（per CLAUDE.md「Consumer canonical」）：
 //   - 只 import `@qijenchen/design-system` public exports（不碰 /src、/dist 內部）
 //   - DataTable 建立在 TanStack Table 上 → column helper / row models / 型別從
 //     `@tanstack/react-table`（公開 npm 套件，非 DS internal）取得
-//   - 不手刻 widget；status pill 走 column meta `display:'tag'` 的 canonical opt-in，不自寫 cell
-//
-// DS 公開 surface 限制（2026-06）：DataTableFilterPanel / SortManager / ColumnVisibilityPanel +
-//   filter helpers（evaluateTree 等）目前未 export 在公開 API → consumer 不可用。改消費 DataTable
-//   內建 header 互動：點欄位標題排序（getSortedRowModel）+ header 選單隱藏欄位（columnVisibility）。
-//   全域搜尋以 Input + data 過濾自理。需要獨立面板 → 應 file PR 回 DS repo export 這些 primitive。
+//   - 不手刻 widget；狀態 pill 走 column meta `display:'tag'` canonical opt-in
+//   - 狀態 Filter：DS DataTableFilterPanel 未公開 export → 用公開 <Select> 做 toolbar 篩選控制
+//     （自行過濾 data），非 import 內部 panel。排序 / 隱藏欄位走 DataTable 內建 header 互動。
 
 import { useMemo, useState, type ReactElement } from 'react'
 import {
@@ -34,6 +31,7 @@ import {
   ItemAvatar,
   Button,
   Input,
+  Select,
   Alert,
   BulkActionBar,
   DataTable,
@@ -44,30 +42,31 @@ import {
   type SortingState,
 } from '@tanstack/react-table'
 import {
-  Users,
-  Building2,
-  ShieldCheck,
-  Mail,
+  FileText,
+  ClipboardCheck,
+  CheckCircle2,
+  CalendarDays,
   Settings,
   Search,
-  UserPlus,
+  Download,
+  Check,
+  Eye,
   MoreVertical,
   Send,
   Trash2,
 } from 'lucide-react'
 
-// ── Sidebar 導覽（員工後台真實情境）────────────────────────────────────────────
+// ── Sidebar 導覽（差勤簽核後台真實情境）──────────────────────────────────────────
 const NAV = [
-  { id: 'members', label: '成員', icon: Users },
-  { id: 'departments', label: '部門', icon: Building2 },
-  { id: 'roles', label: '角色權限', icon: ShieldCheck },
-  { id: 'invites', label: '邀請', icon: Mail },
+  { id: 'return-to-work', label: '復職申請', icon: FileText },
+  { id: 'pending-me', label: '待我簽核', icon: ClipboardCheck },
+  { id: 'signed', label: '已簽核', icon: CheckCircle2 },
+  { id: 'leave', label: '假別管理', icon: CalendarDays },
   { id: 'settings', label: '設定', icon: Settings },
 ] as const
 
-// ── 資料模型 + 真實業務 sample data（mindset #4：可辨識真實情境，非 Option A/B）──
-// person column 的值結構對齊 DS PersonData（name / avatarUrl / description / status /
-// statusMessage / fields）；本地結構化宣告以免 import DS internal type。
+// ── 資料模型 + 真實業務 sample data（mindset #4：可辨識真實情境）────────────────
+// person column 值結構對齊 DS PersonData；本地結構化宣告以免 import DS internal type。
 interface Person {
   name: string
   avatarUrl?: string
@@ -77,76 +76,74 @@ interface Person {
   fields?: { label: string; value: string }[]
 }
 
-interface Member {
+type ApprovalStatus = 'pending' | 'reviewing' | 'approved' | 'returned'
+
+interface Application {
   id: string
-  person: Person
-  email: string
+  applicant: Person
+  employeeId: string
   department: string
-  role: string
-  status: 'active' | 'invited' | 'suspended'
-  joinedAt: string
+  returnDate: string
+  phone: string
+  status: ApprovalStatus
+  approver: Person
+  formNo: string
 }
 
-const p = (name: string, email: string, dept: string, description: string): Person => ({
+const person = (name: string, sub: string): Person => ({
   name,
-  avatarUrl: `https://i.pravatar.cc/128?u=${encodeURIComponent(email)}`,
-  description,
+  avatarUrl: `https://i.pravatar.cc/128?u=${encodeURIComponent(name)}`,
+  description: sub,
   status: 'online',
-  statusMessage: '可線上協助。',
-  fields: [
-    { label: '部門', value: dept },
-    { label: 'Email', value: email },
-  ],
+  fields: [{ label: '職稱', value: sub }],
 })
 
-const members: Member[] = [
-  { id: 'EMP-1001', person: p('Alice Wang', 'alice.wang@acme.com', 'Engineering', 'Engineering｜Taipei'), email: 'alice.wang@acme.com', department: 'Engineering', role: 'Admin', status: 'active', joinedAt: '2023/04/12' },
-  { id: 'EMP-1002', person: p('Bob Chen', 'bob.chen@acme.com', 'Engineering', 'Engineering｜Taipei'), email: 'bob.chen@acme.com', department: 'Engineering', role: 'Member', status: 'active', joinedAt: '2023/06/01' },
-  { id: 'EMP-1003', person: p('Carol Liu', 'carol.liu@acme.com', 'Design', 'Design｜Singapore'), email: 'carol.liu@acme.com', department: 'Design', role: 'Member', status: 'active', joinedAt: '2023/08/19' },
-  { id: 'EMP-1004', person: p('David Wu', 'david.wu@acme.com', 'Design', 'Design｜Hong Kong'), email: 'david.wu@acme.com', department: 'Design', role: 'Viewer', status: 'invited', joinedAt: '2024/01/05' },
-  { id: 'EMP-1005', person: p('Emily Zhang', 'emily.zhang@acme.com', 'Marketing', 'Marketing｜Shanghai'), email: 'emily.zhang@acme.com', department: 'Marketing', role: 'Member', status: 'active', joinedAt: '2024/02/14' },
-  { id: 'EMP-1006', person: p('Frank Lin', 'frank.lin@acme.com', 'Marketing', 'Marketing｜Taipei'), email: 'frank.lin@acme.com', department: 'Marketing', role: 'Member', status: 'suspended', joinedAt: '2024/03/22' },
-  { id: 'EMP-1007', person: p('Grace Huang', 'grace.huang@acme.com', 'Sales', 'Sales｜Tokyo'), email: 'grace.huang@acme.com', department: 'Sales', role: 'Admin', status: 'active', joinedAt: '2024/05/03' },
-  { id: 'EMP-1008', person: p('Henry Ko', 'henry.ko@acme.com', 'Sales', 'Sales｜Sydney'), email: 'henry.ko@acme.com', department: 'Sales', role: 'Member', status: 'active', joinedAt: '2024/06/17' },
-  { id: 'EMP-1009', person: p('Ivy Tsai', 'ivy.tsai@acme.com', 'HR', 'HR｜Taipei'), email: 'ivy.tsai@acme.com', department: 'HR', role: 'Member', status: 'active', joinedAt: '2024/07/29' },
-  { id: 'EMP-1010', person: p('Jack Lee', 'jack.lee@acme.com', 'HR', 'HR｜Taipei'), email: 'jack.lee@acme.com', department: 'HR', role: 'Viewer', status: 'invited', joinedAt: '2024/09/08' },
-  { id: 'EMP-1011', person: p('Karen Soong', 'karen.soong@acme.com', 'Engineering', 'Engineering｜Singapore'), email: 'karen.soong@acme.com', department: 'Engineering', role: 'Member', status: 'active', joinedAt: '2024/10/21' },
-  { id: 'EMP-1012', person: p('Leo Park', 'leo.park@acme.com', 'Engineering', 'Engineering｜Seoul'), email: 'leo.park@acme.com', department: 'Engineering', role: 'Member', status: 'active', joinedAt: '2024/11/30' },
-  { id: 'EMP-1013', person: p('Mia Wong', 'mia.wong@acme.com', 'Design', 'Design｜Hong Kong'), email: 'mia.wong@acme.com', department: 'Design', role: 'Admin', status: 'active', joinedAt: '2025/01/13' },
-  { id: 'EMP-1014', person: p('Nathan Su', 'nathan.su@acme.com', 'Sales', 'Sales｜Taipei'), email: 'nathan.su@acme.com', department: 'Sales', role: 'Member', status: 'suspended', joinedAt: '2025/02/24' },
+// 簽核人員 pool
+const MGR_LIN = person('林志明', 'HR 經理')
+const MGR_CHEN = person('陳怡君', '部門主管')
+const MGR_WANG = person('王大衛', '人資協理')
+
+const STATUS_OPTIONS = [
+  { value: 'pending', label: '待簽核' },
+  { value: 'reviewing', label: '簽核中' },
+  { value: 'approved', label: '已核准' },
+  { value: 'returned', label: '已退回' },
 ]
 
-const DEPARTMENTS = ['Engineering', 'Design', 'Marketing', 'Sales', 'HR']
-const ROLES = ['Admin', 'Member', 'Viewer']
+const DEPARTMENTS = ['研發部', '設計部', '行銷部', '業務部', '財務部', '客服部']
 
-const col = createColumnHelper<Member>()
+const applications: Application[] = [
+  { id: 'RTW-2025-0001', applicant: person('張美玲', '研發部 工程師'), employeeId: 'E10231', department: '研發部', returnDate: '2025/07/01', phone: '0912-345-678', status: 'pending', approver: MGR_CHEN, formNo: 'RTW-2025-0001' },
+  { id: 'RTW-2025-0002', applicant: person('李俊賢', '研發部 資深工程師'), employeeId: 'E10244', department: '研發部', returnDate: '2025/07/03', phone: '0922-118-220', status: 'reviewing', approver: MGR_LIN, formNo: 'RTW-2025-0002' },
+  { id: 'RTW-2025-0003', applicant: person('王淑芬', '設計部 設計師'), employeeId: 'E10310', department: '設計部', returnDate: '2025/07/08', phone: '0933-552-104', status: 'approved', approver: MGR_WANG, formNo: 'RTW-2025-0003' },
+  { id: 'RTW-2025-0004', applicant: person('陳冠宇', '設計部 設計師'), employeeId: 'E10318', department: '設計部', returnDate: '2025/07/10', phone: '0916-770-883', status: 'returned', approver: MGR_CHEN, formNo: 'RTW-2025-0004' },
+  { id: 'RTW-2025-0005', applicant: person('林雅婷', '行銷部 專員'), employeeId: 'E10402', department: '行銷部', returnDate: '2025/07/14', phone: '0988-201-456', status: 'pending', approver: MGR_LIN, formNo: 'RTW-2025-0005' },
+  { id: 'RTW-2025-0006', applicant: person('黃志豪', '行銷部 經理'), employeeId: 'E10410', department: '行銷部', returnDate: '2025/07/16', phone: '0955-330-771', status: 'reviewing', approver: MGR_WANG, formNo: 'RTW-2025-0006' },
+  { id: 'RTW-2025-0007', applicant: person('吳佩珊', '業務部 專員'), employeeId: 'E10507', department: '業務部', returnDate: '2025/07/21', phone: '0921-664-099', status: 'approved', approver: MGR_CHEN, formNo: 'RTW-2025-0007' },
+  { id: 'RTW-2025-0008', applicant: person('鄭家豪', '業務部 經理'), employeeId: 'E10515', department: '業務部', returnDate: '2025/07/24', phone: '0910-228-447', status: 'pending', approver: MGR_LIN, formNo: 'RTW-2025-0008' },
+  { id: 'RTW-2025-0009', applicant: person('許雅雯', '財務部 會計'), employeeId: 'E10603', department: '財務部', returnDate: '2025/07/28', phone: '0937-901-225', status: 'reviewing', approver: MGR_WANG, formNo: 'RTW-2025-0009' },
+  { id: 'RTW-2025-0010', applicant: person('蔡明翰', '財務部 專員'), employeeId: 'E10611', department: '財務部', returnDate: '2025/08/01', phone: '0918-540-336', status: 'approved', approver: MGR_CHEN, formNo: 'RTW-2025-0010' },
+  { id: 'RTW-2025-0011', applicant: person('劉宜君', '客服部 專員'), employeeId: 'E10702', department: '客服部', returnDate: '2025/08/04', phone: '0961-372-880', status: 'returned', approver: MGR_LIN, formNo: 'RTW-2025-0011' },
+  { id: 'RTW-2025-0012', applicant: person('趙偉成', '客服部 組長'), employeeId: 'E10709', department: '客服部', returnDate: '2025/08/07', phone: '0972-145-908', status: 'pending', approver: MGR_WANG, formNo: 'RTW-2025-0012' },
+]
+
+const col = createColumnHelper<Application>()
 
 const baseColumns = [
-  col.accessor('person', { header: '成員', meta: { type: 'person', width: 220, minWidth: 160 } }),
-  col.accessor('email', { header: 'Email', meta: { type: 'string', width: 240, minWidth: 160 } }),
+  col.accessor('applicant', { header: '員工姓名', meta: { type: 'person', width: 200, minWidth: 160 } }),
+  col.accessor('employeeId', { header: '員工工號', meta: { type: 'string', width: 120, minWidth: 90 } }),
   col.accessor('department', {
     header: '部門',
-    meta: { type: 'select', width: 140, options: DEPARTMENTS.map((d) => ({ value: d, label: d })) },
+    meta: { type: 'select', width: 120, options: DEPARTMENTS.map((d) => ({ value: d, label: d })) },
   }),
-  col.accessor('role', {
-    header: '角色',
-    meta: { type: 'select', width: 120, options: ROLES.map((r) => ({ value: r, label: r })) },
-  }),
+  col.accessor('returnDate', { header: '預定復職日', meta: { type: 'date', width: 140 } }),
+  col.accessor('phone', { header: '連絡電話', meta: { type: 'string', width: 150, minWidth: 120 } }),
   col.accessor('status', {
     header: '狀態',
-    // status pill = canonical opt-in：meta.display='tag'（不自寫 cell renderer）
-    meta: {
-      type: 'select',
-      display: 'tag',
-      width: 120,
-      options: [
-        { value: 'active', label: '啟用' },
-        { value: 'invited', label: '待接受' },
-        { value: 'suspended', label: '停用' },
-      ],
-    },
+    meta: { type: 'select', display: 'tag', width: 110, options: STATUS_OPTIONS },
   }),
-  col.accessor('joinedAt', { header: '加入日期', meta: { type: 'date', width: 140 } }),
+  col.accessor('approver', { header: '現在簽核人員', meta: { type: 'person', width: 180, minWidth: 140 } }),
+  col.accessor('formNo', { header: '單號', meta: { type: 'string', width: 150, minWidth: 120 } }),
 ]
 
 // ── Sidebar（對齊 DS IconCollapse baseline：collapsible="icon" + brand + footer）──
@@ -155,8 +152,8 @@ function AppSidebar() {
     <Sidebar collapsible="icon">
       <SidebarHeader>
         <div className="flex items-center gap-2 min-w-0 group-data-[collapsible=icon]:justify-center">
-          <Avatar alt="Acme HR" size={24} shape="square" color="indigo" solid />
-          <span className="text-body-lg font-medium truncate group-data-[collapsible=icon]:hidden">Acme 成員管理</span>
+          <Avatar alt="Acme 差勤" size={24} shape="square" color="indigo" solid />
+          <span className="text-body-lg font-medium truncate group-data-[collapsible=icon]:hidden">Acme 差勤簽核</span>
         </div>
       </SidebarHeader>
       <SidebarContent>
@@ -179,8 +176,8 @@ function AppSidebar() {
           <SidebarMenuItem>
             <SidebarMenuButton asChild>
               <div role="group" aria-label="當前使用者">
-                <ItemAvatar alt="Alice Wang" color="indigo" />
-                <span data-sidebar="menu-label" className="min-w-0 flex-1 truncate">Alice Wang</span>
+                <ItemAvatar alt="林志明" color="indigo" />
+                <span data-sidebar="menu-label" className="min-w-0 flex-1 truncate">林志明</span>
               </div>
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -201,52 +198,60 @@ function PageHeader({ title, rightSlot }: { title: string; rightSlot?: ReactElem
   )
 }
 
-// ── 成員列表頁（對齊 data-table.stories.tsx#WithBulkActions 的公開可消費部分）──────
-function MembersPage() {
+// ── 復職申請簽核列表頁 ────────────────────────────────────────────────────────
+function ApplicationsPage() {
   const [selection, setSelection] = useState<string[]>([])
   const [allSelected, setAllSelected] = useState(false)
   const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState<string>('all')
   const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>({})
   const [sorting, setSorting] = useState<SortingState>([])
 
-  const TOTAL = members.length
-  const filteredData = useMemo(
-    () =>
-      search
-        ? members.filter(
-            (m) =>
-              m.person.name.toLowerCase().includes(search.toLowerCase()) ||
-              m.email.toLowerCase().includes(search.toLowerCase()),
-          )
-        : members,
-    [search],
-  )
+  const TOTAL = applications.length
+  const filteredData = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return applications.filter((a) => {
+      const matchSearch =
+        !q || a.applicant.name.toLowerCase().includes(q) || a.employeeId.toLowerCase().includes(q)
+      const matchStatus = statusFilter === 'all' || a.status === statusFilter
+      return matchSearch && matchStatus
+    })
+  }, [search, statusFilter])
   const VISIBLE = filteredData.length
   const showHint =
     selection.length > 0 && (!allSelected ? selection.length === VISIBLE && VISIBLE > 0 && TOTAL > VISIBLE : true)
 
   return (
     <div className="flex flex-col w-full h-full bg-canvas">
-      {/* Toolbar — 左 search / 右 primary action（Gmail / Linear / Notion idiom）。
-          排序 + 欄位隱藏走 DataTable 內建 header 互動，不另放 toolbar panel（DS 未公開 panel primitive）*/}
+      {/* Toolbar — 左 search（姓名/工號）+ 狀態 Filter / 右 匯出。排序+隱藏欄位走 DataTable 內建 header */}
       <div className="flex items-center justify-between gap-2 px-[var(--layout-space-loose)] py-[var(--layout-space-tight)]">
-        <div className="flex-1 max-w-sm">
-          <Input
-            size="sm"
-            placeholder="搜尋成員 / Email"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            startIcon={Search}
-          />
+        <div className="flex items-center gap-2 flex-1 min-w-0">
+          <div className="flex-1 max-w-xs">
+            <Input
+              size="sm"
+              placeholder="搜尋員工姓名 / 工號"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              startIcon={Search}
+            />
+          </div>
+          <div className="w-40 shrink-0">
+            <Select
+              size="sm"
+              aria-label="狀態篩選"
+              options={[{ value: 'all', label: '全部狀態' }, ...STATUS_OPTIONS]}
+              value={statusFilter}
+              onChange={setStatusFilter}
+            />
+          </div>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="primary" size="sm" startIcon={UserPlus}>邀請成員</Button>
-          <Button variant="text" size="sm" iconOnly startIcon={MoreVertical} aria-label="更多" />
+          <Button variant="tertiary" size="sm" startIcon={Download}>匯出</Button>
         </div>
       </div>
 
-      {/* DataTable — height="100%" 撐滿 + 垂直滾動；mx/mb loose 對齊 chrome 邊界 + 底部呼吸。
-          內建 header 點擊排序（getSortedRowModel）+ header 選單隱藏欄位（columnVisibility）*/}
+      {/* DataTable — height="100%" 撐滿 + 滾動；內建 header 排序（getSortedRowModel）+ 隱藏欄位。
+          Action 欄走 rowActions（fixed-right）：簽核 / 檢視 / 更多 */}
       <div className="flex-1 min-h-0 mx-[var(--layout-space-loose)] mb-[var(--layout-space-loose)]">
         <DataTable
           columns={baseColumns}
@@ -258,6 +263,13 @@ function MembersPage() {
           columnVisibility={columnVisibility}
           onColumnVisibilityChange={setColumnVisibility}
           getRowId={(row) => row.id}
+          rowActions={() => (
+            <>
+              <Button variant="text" size="xs" iconOnly startIcon={Check} aria-label="簽核" />
+              <Button variant="text" size="xs" iconOnly startIcon={Eye} aria-label="檢視" />
+              <Button variant="text" size="xs" iconOnly startIcon={MoreVertical} aria-label="更多" />
+            </>
+          )}
           tableOptions={{
             state: { sorting },
             onSortingChange: (updater) => {
@@ -268,7 +280,7 @@ function MembersPage() {
         />
       </div>
 
-      {/* 底部 chrome group：select-all hint + BulkActionBar（flex flow 自然推 table）*/}
+      {/* 底部 chrome group：select-all hint + BulkActionBar */}
       {(showHint || selection.length > 0) && (
         <div className="flex flex-col">
           {showHint && (
@@ -279,7 +291,7 @@ function MembersPage() {
               title={
                 allSelected ? (
                   <>
-                    已選取全部 {TOTAL} 位成員。{' '}
+                    已選取全部 {TOTAL} 筆申請。{' '}
                     <button
                       type="button"
                       onClick={() => {
@@ -293,13 +305,13 @@ function MembersPage() {
                   </>
                 ) : (
                   <>
-                    已選取本頁全部 {selection.length} 位。{' '}
+                    已選取本頁全部 {selection.length} 筆。{' '}
                     <button
                       type="button"
                       onClick={() => setAllSelected(true)}
                       className="text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
                     >
-                      點此選取全部 {TOTAL} 位成員
+                      點此選取全部 {TOTAL} 筆申請
                     </button>
                   </>
                 )
@@ -315,8 +327,8 @@ function MembersPage() {
               }}
               actions={
                 <>
-                  <Button variant="tertiary" size="md" startIcon={Send}>重寄邀請</Button>
-                  <Button variant="tertiary" size="md" startIcon={Trash2} danger>移除成員</Button>
+                  <Button variant="tertiary" size="md" startIcon={Send}>批次簽核</Button>
+                  <Button variant="tertiary" size="md" startIcon={Trash2} danger>退回</Button>
                 </>
               }
             />
@@ -328,7 +340,7 @@ function MembersPage() {
 }
 
 export default function App() {
-  const [activeId, setActiveId] = useState<string>('members')
+  const [activeId, setActiveId] = useState<string>('return-to-work')
   const current = NAV.find((n) => n.id === activeId) ?? NAV[0]
   return (
     <TooltipProvider delayDuration={500} skipDelayDuration={300}>
@@ -338,12 +350,12 @@ export default function App() {
           sidebar={<AppSidebar />}
           header={
             <PageHeader
-              title={current.label}
-              rightSlot={<Button variant="primary" size="md" startIcon={UserPlus}>邀請成員</Button>}
+              title="復職申請簽核"
+              rightSlot={<Button variant="primary" size="md" startIcon={FileText}>新增復職申請</Button>}
             />
           }
         >
-          <MembersPage />
+          <ApplicationsPage />
         </AppShell>
       </SidebarProvider>
     </TooltipProvider>

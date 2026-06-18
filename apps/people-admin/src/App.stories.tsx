@@ -2,15 +2,16 @@ import type { Meta, StoryObj } from '@storybook/react'
 import App from './App'
 
 const meta: Meta<typeof App> = {
-  title: 'Apps/people-admin/Members List',
+  title: 'Apps/people-admin/Return-to-Work Approvals',
   component: App,
   parameters: {
     layout: 'fullscreen',
     docs: {
       description: {
         component:
-          '成員管理（員工/用戶 admin 後台）資料表格列表頁。消費 DS DataTable + 搜尋 / 篩選 / 排序 / 欄位顯示 / 多選 / 批次操作，' +
-          '對齊 DS 官方 `data-table.stories.tsx#WithBulkActions` composition。狀態欄走 column meta `display:\'tag\'` canonical opt-in。',
+          '復職申請簽核（差勤/HR 簽核流程）資料表格列表頁。欄位：員工姓名 / 員工工號 / 部門 / 預定復職日 / ' +
+          '連絡電話 / 狀態 / 現在簽核人員 / 單號 + Action。功能：搜尋（姓名/工號）、狀態 Select 篩選、' +
+          '欄位標題排序、多選 + 批次簽核/退回、rowActions（簽核/檢視/更多）。消費 DS DataTable，狀態走 meta.display=\'tag\'。',
       },
     },
   },
@@ -20,7 +21,7 @@ export default meta
 
 type Story = StoryObj<typeof App>
 
-// 預設 story 直接 render 完整 AppShell + 表格（表格預設可見，免互動即可截圖 → M15 visual-audit coverable）
+// 預設 story 直接 render 完整 AppShell + 表格（免互動即可截圖 → M15 visual-audit coverable）
 export const Default: Story = {
-  name: '成員管理列表',
+  name: '復職申請簽核列表',
 }
