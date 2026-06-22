@@ -20,7 +20,6 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarHeader,
   SidebarMenu,
   SidebarMenuItem,
   SidebarMenuButton,
@@ -149,13 +148,8 @@ const baseColumns = [
 // ── Sidebar（對齊 DS IconCollapse baseline：collapsible="icon" + brand + footer）──
 function AppSidebar() {
   return (
-    <Sidebar collapsible="icon">
-      <SidebarHeader>
-        <div className="flex items-center gap-2 min-w-0 group-data-[collapsible=icon]:justify-center">
-          <Avatar alt="Acme 差勤" size={24} shape="square" color="indigo" solid />
-          <span className="text-body-lg font-medium truncate group-data-[collapsible=icon]:hidden">Acme 差勤簽核</span>
-        </div>
-      </SidebarHeader>
+    <Sidebar collapsible="icon" viewportInsetTop="var(--chrome-header-height)">
+      {/* primary-header mode：品牌移到 GlobalHeader → Sidebar 不重複 render brand（includeWorkspaceBrand=false 慣例）*/}
       <SidebarContent>
         <SidebarGroup>
           <SidebarGroupContent>
@@ -187,11 +181,26 @@ function AppSidebar() {
   )
 }
 
+// ── GlobalHeader（primary-header mode 的跨頁頂部 bar：左品牌 + 右帳號；消費 ChromeHeader leadingRail
+//    → SidebarTrigger 對齊 sidebar collapsed icon 中線。對齊 GitHub top nav / Slack workspace bar）──
+function GlobalHeader() {
+  return (
+    <ChromeHeader className="bg-surface" leadingRail={<SidebarTrigger />}>
+      <div className="flex items-center gap-2 min-w-0">
+        <Avatar alt="Acme 差勤" size={24} shape="square" color="indigo" solid />
+        <span className="text-body-lg font-medium truncate">Acme 差勤簽核</span>
+      </div>
+      <div className="flex-1" />
+      <Avatar alt="林志明" size={28} color="indigo" />
+    </ChromeHeader>
+  )
+}
+
 // ── PageHeader（消費 DS ChromeHeader primitive，rightSlot 型別 ReactElement<any,any> per React 19）──
 function PageHeader({ title, rightSlot }: { title: string; rightSlot?: ReactElement<any, any> }) {
   return (
     <ChromeHeader className="bg-surface">
-      <SidebarTrigger />
+      {/* primary-header mode：SidebarTrigger 在 GlobalHeader → local header 不重複 */}
       <h1 className="text-body-lg font-medium flex-1 truncate">{title}</h1>
       {rightSlot}
     </ChromeHeader>
@@ -346,8 +355,9 @@ export default function App() {
     <TooltipProvider delayDuration={500} skipDelayDuration={300}>
       <SidebarProvider activeId={activeId} onActiveChange={setActiveId}>
         <AppShell
-          layout="primary-sidebar"
+          layout="primary-header"
           sidebar={<AppSidebar />}
+          globalHeader={<GlobalHeader />}
           header={
             <PageHeader
               title="復職申請簽核"
